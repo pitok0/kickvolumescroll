@@ -1,0 +1,114 @@
+// ==UserScript==
+// @name         Kick.com Mouse audio controls (synced)
+// @namespace    Sky3
+// @version      1.8
+// @description  Kick.com Mouse audio controls (middle click: mute | scroll: adjust volume) + sync visual bar + overlay
+// @author       Sky3
+// @match        https://kick.com/*
+// @license      MIT
+// @grant        none
+// ==/UserScript==
+(function() {
+    'use strict';
+    let prevScrollDate = 0;
+    let overlayEl = null;
+    let overlayTimeout = null;
+
+    function showVolumeOverlay(videoElement, volume) {
+          if (!overlayEl) {
+            overlayEl = document.createElement('div');
+            overlayEl.style.position = 'absolute';
+            overlayEl.style.top = '50%';
+            overlayEl.style.left = '50%';
+            overlayEl.style.transform = 'translate(-50%, -50%)';
+            overlayEl.style.padding = '10px 20px';
+            overlayEl.style.background = 'rgba(0,0,0,0.25)';
+            overlayEl.style.color = '#fff';
+            overlayEl.style.fontSize = '20px';
+            overlayEl.style.fontWeight = 'bold';
+            overlayEl.style.borderRadius = '10px';
+            overlayEl.style.zIndex = '9999';
+            overlayEl.style.pointerEvents = 'none';
+            overlayEl.style.transition = 'opacity 0.2s';
+            const container = videoElement.closest('div');
+            (container || videoElement.parentElement).style.position = 'relative';
+            (container || videoElement.parentElement).appendChild(overlayEl);
+        }
+        const percent = Math.round((videoElement.muted ? 0 : volume) * 100);
+        overlayEl.textContent = (videoElement.muted ? 'Mudo' : `Volume: ${percent}%`);
+        overlayEl.style.opacity = '1';
+        clearTimeout(overlayTimeout);
+        overlayTimeout = setTimeout(() => {
+            if (overlayEl) overlayEl.style.opacity = '0';
+        }, 1000);
+    }
+
+    function syncVolumeSlider(volume) {
+        const thumb = document.querySelector('[role="slider"][aria-label="Volume"]');
+        if (!thumb) return;
+        const track = thumb.parentElement.parentElement;
+
+        let el = track;
+        let forcedEl = null;
+        let forcedClass = null;
+        for (let i = 0; i < 8 && el; i++) {
+            if (el.classList && el.classList.contains('hidden')) {
+                forcedEl = el;
+                forcedClass = 'hidden';
+                break;
+            }
+            el = el.parentElement;
+        }
+        if (forcedEl) forcedEl.classList.remove(forcedClass);
+
+        const rect = track.getBoundingClientRect();
+
+        if (rect.width > 0) {
+            const percent = Math.min(100, Math.max(0, volume * 100));
+            const targetX = percent === 0 ? rect.left + 1 : rect.left + rect.width * (percent / 100);
+            const y = rect.top + rect.height / 2;
+
+            const opts = {
+                bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',
+                isPrimary: true, button: 0, buttons: 1, clientX: targetX, clientY: y
+            };
+
+            track.dispatchEvent(new PointerEvent('pointerdown', opts));
+            track.dispatchEvent(new PointerEvent('pointerup', opts));
+        }
+
+        if (forcedEl) forcedEl.classList.add(forcedClass);
+    }
+
+    function addHandlers() {
+        const videoElement = document.getElementById('video-player');
+        if (!videoElement) return;
+
+        videoElement.addEventListener('mousedown', (event) => {
+          if (event.button == 1) {
+              videoElement.muted = !videoElement.muted;
+              showVolumeOverlay(videoElement, videoElement.volume);
+              event.preventDefault();
+              event.stopPropagation();
+          }
+        });
+        videoElement.addEventListener('wheel', (event) => {
+            if (videoElement.muted) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const shouldIncrease = event.deltaY < 0;
+            const volume = videoElement.volume;
+            if ((volume == 0 && !shouldIncrease) || (volume == 1 && shouldIncrease)) return;
+            const now = Date.now(), since = now - prevScrollDate
+            const step = (shouldIncrease ? 1 : -1) * (since < 50 ? 4 : 1) * .01
+            const newVolume = Math.min(1, Math.max(0, videoElement.volume + step));
+            videoElement.volume = newVolume;
+            syncVolumeSlider(newVolume);
+            showVolumeOverlay(videoElement, newVolume);
+            prevScrollDate = now
+        }, { passive: false });
+    }
+    setTimeout(() => {
+        addHandlers();
+    }, 2000);
+})();
